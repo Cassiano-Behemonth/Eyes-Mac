@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import Carbon
 import ServiceManagement
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
@@ -17,8 +18,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private var lastFrame = Date.distantPast
     private var cameraError: String?
     private var systemLocked = false
+    /// Não bloqueia antes disso: logo depois de acordar ou de passar pela tela do macOS, o sistema
+    /// ainda está devolvendo o foco aos apps, e bloquear nessa hora deixava o olho sem teclado.
+    private var holdUntil = Date.distantPast
     /// Impede o App Nap de atrasar a câmera e os timers enquanto o Eye fica só na barra de menus.
     private var activity: NSObjectProtocol?
+    /// ⌃⌥⌘E: rota de fuga (sai do bloqueio sem senha e desliga o Vigiar) e liga/desliga o Vigiar.
+    private var offHotKey: HotKey?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
@@ -44,6 +50,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         timer = t
 
         observeSystem()
+
+        offHotKey = HotKey(keyCode: kVK_ANSI_E, modifiers: controlKey | optionKey | cmdKey) { [weak self] in
+            self?.hotKeyPressed()
+        }
+        Log.write(offHotKey == nil ? "não consegui registrar o atalho ⌃⌥⌘E (outro app já usa?)" : "atalho ⌃⌥⌘E pronto")
 
         // Deixa o olho de cada monitor desenhado para o bloqueio aparecer na hora.
         DragonEye.prepare(screens: NSScreen.screens)
@@ -95,16 +106,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             lastSeen = Date()
             return
         }
+        guard Date() >= holdUntil else { return }
         // Confere a sessão também: se a tela do macOS estiver na frente, nosso olho ficaria por cima
         // dela e nem o teclado nem a digital chegariam até ele.
-        if absentFor >= settings.absenceDelay, !Self.sessionLocked { lock() }
+        if absentFor >= settings.absenceDelay, !MacSession.isLocked { lock() }
     }
 
-    /// A tela de bloqueio do macOS está na frente (ou a sessão não está no monitor)? Perguntado
-    /// direto à sessão, sem depender só das notificações.
-    private static var sessionLocked: Bool {
-        guard let info = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
-        return info["CGSSessionScreenIsLocked"] as? Bool == true || info[kCGSessionOnConsoleKey] as? Bool == false
+    /// Dá uns segundos antes de poder bloquear de novo.
+    private func hold(_ seconds: TimeInterval) {
+        holdUntil = max(holdUntil, Date().addingTimeInterval(seconds))
     }
 
     private func statusText() -> String {
@@ -114,6 +124,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         if !settings.enabled { return "Pausado" }
         if systemLocked { return "Mac bloqueado" }
         if !cameraLive { return "Esperando imagem da câmera…" }
+        let hold = holdUntil.timeIntervalSinceNow
+        if hold > 0 { return String(format: "Bem-vindo de volta — vigia de novo em %.0fs", hold.rounded(.up)) }
         let absent = absentFor
         if absent < 0.6 { return "Você está aí" }
         return String(format: "Ninguém há %.0fs — bloqueia em %.0fs", absent, max(0, settings.absenceDelay - absent))
@@ -149,6 +161,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         updateIcon()
     }
 
+    /// ⌃⌥⌘E: com o olho na tela, sai na hora (sem senha) e desliga o Vigiar.
+    /// Fora do bloqueio, liga/desliga o Vigiar (apertar de novo religa).
+    private func hotKeyPressed() {
+        if let overlay {
+            settings.enabled = false
+            overlay.exitNow("⌃⌥⌘E: saiu do bloqueio pelo atalho e desligou o Vigiar")
+        } else {
+            settings.enabled.toggle()
+            lastSeen = Date()
+            Log.write(settings.enabled ? "⌃⌥⌘E: ligou o Vigiar" : "⌃⌥⌘E: desligou o Vigiar")
+        }
+        updateIcon()
+    }
+
     private func observeSystem() {
         // .deliverImmediately: sem isso o AppKit segura as notificações enquanto o Eye está inativo
         // (quase sempre, já que mora na barra de menus) e o bloqueio do macOS passa despercebido.
@@ -159,21 +185,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                         object: nil, suspensionBehavior: .deliverImmediately)
         let wnc = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
-            wnc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                self?.lastSeen = Date()
+            wnc.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                guard let self else { return }
+                Log.write(note.name == NSWorkspace.didWakeNotification ? "Mac acordou" : "telas acordaram")
+                self.lastSeen = Date()
+                self.hold(8)
                 // Depois de dormir sem senha do macOS, o foco e a digital podem ter se perdido.
-                self?.overlay?.resume()
+                self.overlay?.resume()
             }
         }
     }
 
     @objc private func screenLocked() {
+        Log.write("macOS bloqueou a tela")
         systemLocked = true
+        // A tela do macOS já pede senha/digital, mas fica por baixo do olho: sem sair da frente,
+        // ninguém a vê e parece que nada funciona.
+        overlay?.yieldToSystem()
     }
 
     @objc private func screenUnlocked() {
+        Log.write("macOS desbloqueou a tela")
         systemLocked = false
         lastSeen = Date()
+        hold(8)
         // Quem passou pela senha/digital do macOS já provou quem é: não pede de novo.
         overlay?.dismiss()
     }

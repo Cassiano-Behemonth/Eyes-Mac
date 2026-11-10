@@ -23,6 +23,10 @@ O app fica só na barra de menus (ícone de olho). Na primeira vez o macOS pede 
 - **Tema**: troca a cara do olho (veja [Temas](#temas)); **Abrir pasta de temas…** abre a pasta dos seus
 - **Espelhar câmera**: troque se o olho olhar pro lado errado
 - **Modo teste**: enquanto estiver ligado, Forçar Encerrar (⌥⌘⎋) funciona com a tela bloqueada (rota de fuga)
+
+**⌃⌥⌘E** (Control+Option+Command+E), em qualquer lugar e sempre, mesmo com o olho na tela: sai do bloqueio na hora,
+sem senha, e desliga o Vigiar. É a rota de fuga se algo der errado. Fora do bloqueio, o mesmo atalho liga e desliga
+o Vigiar (apertar de novo religa). Quem souber o atalho também sai do bloqueio.
 - **Abrir ao iniciar sessão**
 
 ## Temas
@@ -94,6 +98,8 @@ Para ver um tema sem abrir nada (o `--tema` vem antes do `--snapshot`):
 - `Auth`: confere a senha do usuário logado via OpenDirectory, ou a senha secreta do Eye (só o hash PBKDF2 fica no código)
 - Touch ID: `LAAuthenticationView` dentro da tela de bloqueio (o diálogo do sistema ficaria escondido atrás dela); depois de muitas digitais erradas o macOS exige a senha
 - Sem imagem da câmera (tampa fechada, câmera ocupada) ele nunca bloqueia
+- Nunca fica sem saída: as janelas são painéis "não ativantes" (pegam o teclado mesmo quando o macOS não deixa o Eye virar o app ativo), um vigia confere o teclado duas vezes por segundo e, se não conseguir pegá-lo de volta em 3s, chama a tela de bloqueio do macOS. Quando a tela do macOS aparece, o olho sai da frente. Depois de acordar ou desbloquear, espera 8s antes de poder bloquear de novo
+- Registro dos bloqueios em `~/Library/Logs/Eye.log` (gravado na hora, sobrevive a reinício forçado) e no Console (subsystem `com.cassbehe.eye`)
 
 Ícone: `Resources/AppIcon.icns`, gerado do próprio olho com `build/Eye.app/Contents/MacOS/Eye --icon icone.png` (1024×1024) e depois `sips` + `iconutil`.
 
